@@ -1,0 +1,4 @@
+# partition_fsm 仅使用 Python 3.8.2+ 标准库（unittest/json/argparse/dataclasses/enum/...）。
+# 运行测试与 CLI 不需要安装任何第三方包：
+#   python -m unittest
+#   python -m partition_fsm.cli examples/concurrent_ddl.json

@@ -1,0 +1,89 @@
+{
+  "name": "orders attach 替换分区 / detach 被旧快照锁阻塞",
+  "visibility_mode": "phase_gated",
+  "tables": [
+    {
+      "id": "t_orders",
+      "name": "orders",
+      "kind": "partitioned",
+      "key_column": "k",
+      "domain": {"type": "range", "column": "k", "lo": 0, "hi": 200}
+    },
+    {
+      "id": "t_customers",
+      "name": "customers",
+      "kind": "ordinary"
+    }
+  ],
+  "partitions": [
+    {
+      "id": "p_old",
+      "name": "orders_0_100",
+      "parent": "t_orders",
+      "bound": {"type": "range", "column": "k", "lo": 0, "hi": 100},
+      "row_count": 6,
+      "keys": [10, 30, 40, 50, 70, 90]
+    },
+    {
+      "id": "p_future",
+      "name": "orders_100_200",
+      "parent": "t_orders",
+      "bound": {"type": "range", "column": "k", "lo": 100, "hi": 200},
+      "row_count": 4,
+      "keys": [110, 120, 150, 190]
+    },
+    {
+      "id": "p_new",
+      "name": "orders_new_replace",
+      "parent": null,
+      "bound": {"type": "range", "column": "k", "lo": 0, "hi": 100},
+      "row_count": 6,
+      "keys": [10, 30, 40, 50, 70, 90],
+      "notes": "待 attach 的替换分区，边界与 p_old 完全重叠"
+    }
+  ],
+  "constraints": [
+    {"id": "c_old_bound", "target": "p_old", "kind": "partition_bound", "name": "p_old_bound", "validated": true},
+    {"id": "c_old_fk", "target": "p_old", "kind": "foreign_key", "name": "p_old_customer_fk", "referenced": "t_customers", "validated": true},
+    {"id": "c_future_bound", "target": "p_future", "kind": "partition_bound", "name": "p_future_bound", "validated": true},
+    {"id": "c_new_bound", "target": "p_new", "kind": "partition_bound", "name": "p_new_bound", "validated": false},
+    {"id": "c_new_fk", "target": "p_new", "kind": "foreign_key", "name": "p_new_customer_fk", "referenced": "t_customers", "validated": false}
+  ],
+  "indexes": [
+    {"id": "idx_parent_k", "table": "t_orders", "name": "idx_orders_k"},
+    {"id": "idx_parent_pk", "table": "t_orders", "name": "idx_orders_pk"},
+    {"id": "idx_old_k", "table": "p_old", "name": "idx_old_k", "parent_index": "idx_parent_k", "switched": true},
+    {"id": "idx_old_pk", "table": "p_old", "name": "idx_old_pk", "parent_index": "idx_parent_pk", "switched": true},
+    {"id": "idx_future_k", "table": "p_future", "name": "idx_future_k", "parent_index": "idx_parent_k", "switched": true},
+    {"id": "idx_new_k", "table": "p_new", "name": "idx_new_k", "parent_index": "idx_parent_k", "switched": false},
+    {"id": "idx_new_pk", "table": "p_new", "name": "idx_new_pk", "parent_index": "idx_parent_pk", "switched": false}
+  ],
+  "transactions": [
+    {"id": "tx_q", "kind": "query", "start": 1, "snapshot": 1, "end": 13, "notes": "长查询持有 p_old 与父表 AccessShare 锁，快照停留在 t=1"},
+    {"id": "tx_now", "kind": "query", "start": 6, "snapshot": 6, "end": 6},
+    {"id": "tx_now2", "kind": "query", "start": 10, "snapshot": 10, "end": 10},
+    {"id": "tx_attach", "kind": "ddl_attach", "start": 2},
+    {"id": "tx_detach", "kind": "ddl_detach", "start": 9}
+  ],
+  "locks": [
+    {"id": "lk_q_parent", "relation": "t_orders", "mode": "access_share", "holder": "tx_q", "acquired_at": 1, "released_at": 13},
+    {"id": "lk_q_old", "relation": "p_old", "mode": "access_share", "holder": "tx_q", "acquired_at": 1, "released_at": 13}
+  ],
+  "events": [
+    {"time": 1, "type": "TX_BEGIN", "tx": "tx_q"},
+    {"time": 2, "type": "ATTACH_BEGIN", "tx": "tx_attach", "partition": "p_new", "parent": "t_orders"},
+    {"time": 3, "type": "CONSTRAINT_VALIDATED", "constraint": "c_new_bound"},
+    {"time": 4, "type": "FK_SWITCHED", "constraint": "c_new_fk"},
+    {"time": 5, "type": "INDEX_SWITCHED", "index": "idx_new_k"},
+    {"time": 6, "type": "QUERY_RUN", "tx": "tx_now"},
+    {"time": 6, "type": "TX_COMMIT", "tx": "tx_now"},
+    {"time": 7, "type": "INDEX_SWITCHED", "index": "idx_new_pk"},
+    {"time": 8, "type": "TX_COMMIT", "tx": "tx_attach"},
+    {"time": 9, "type": "DETACH_BEGIN", "tx": "tx_detach", "partition": "p_old"},
+    {"time": 10, "type": "QUERY_RUN", "tx": "tx_now2"},
+    {"time": 10, "type": "TX_COMMIT", "tx": "tx_now2"},
+    {"time": 12, "type": "QUERY_RUN", "tx": "tx_q"},
+    {"time": 13, "type": "TX_COMMIT", "tx": "tx_q"},
+    {"time": 14, "type": "TX_COMMIT", "tx": "tx_detach"}
+  ]
+}

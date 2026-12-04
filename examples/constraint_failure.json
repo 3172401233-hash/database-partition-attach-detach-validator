@@ -1,0 +1,86 @@
+{
+  "name": "先 detach 旧分区后 attach 替换分区，约束冲突导致缺口与回滚",
+  "visibility_mode": "phase_gated",
+  "tables": [
+    {
+      "id": "t_orders",
+      "name": "orders",
+      "kind": "partitioned",
+      "key_column": "k",
+      "domain": {"type": "range", "column": "k", "lo": 0, "hi": 200}
+    }
+  ],
+  "partitions": [
+    {
+      "id": "p_left",
+      "name": "orders_0_50",
+      "parent": "t_orders",
+      "bound": {"type": "range", "column": "k", "lo": 0, "hi": 50},
+      "row_count": 3,
+      "keys": [10, 20, 40]
+    },
+    {
+      "id": "p_mid",
+      "name": "orders_50_100",
+      "parent": "t_orders",
+      "bound": {"type": "range", "column": "k", "lo": 50, "hi": 100},
+      "row_count": 3,
+      "keys": [55, 60, 75]
+    },
+    {
+      "id": "p_right",
+      "name": "orders_100_200",
+      "parent": "t_orders",
+      "bound": {"type": "range", "column": "k", "lo": 100, "hi": 200},
+      "row_count": 3,
+      "keys": [110, 150, 190]
+    },
+    {
+      "id": "p_repl",
+      "name": "orders_50_100_replacement",
+      "parent": null,
+      "bound": {"type": "range", "column": "k", "lo": 50, "hi": 100},
+      "row_count": 4,
+      "keys": [55, 60, 75, 999],
+      "notes": "替换分区携带越界键 999，边界约束校验失败"
+    }
+  ],
+  "constraints": [
+    {"id": "c_left_bound", "target": "p_left", "kind": "partition_bound", "validated": true},
+    {"id": "c_mid_bound", "target": "p_mid", "kind": "partition_bound", "validated": true},
+    {"id": "c_right_bound", "target": "p_right", "kind": "partition_bound", "validated": true},
+    {
+      "id": "c_repl_bound",
+      "target": "p_repl",
+      "kind": "partition_bound",
+      "name": "repl_bound_check",
+      "validated": false
+    }
+  ],
+  "indexes": [
+    {"id": "idx_parent_k", "table": "t_orders", "name": "idx_orders_k"},
+    {"id": "idx_left_k", "table": "p_left", "parent_index": "idx_parent_k", "switched": true},
+    {"id": "idx_mid_k", "table": "p_mid", "parent_index": "idx_parent_k", "switched": true},
+    {"id": "idx_right_k", "table": "p_right", "parent_index": "idx_parent_k", "switched": true},
+    {"id": "idx_repl_k", "table": "p_repl", "parent_index": "idx_parent_k", "switched": false}
+  ],
+  "transactions": [
+    {"id": "tx_detach_mid", "kind": "ddl_detach", "start": 1},
+    {"id": "tx_attach_repl", "kind": "ddl_attach", "start": 3},
+    {"id": "tx_check", "kind": "query", "start": 6, "snapshot": 6}
+  ],
+  "locks": [],
+  "events": [
+    {"time": 1, "type": "DETACH_BEGIN", "tx": "tx_detach_mid", "partition": "p_mid"},
+    {"time": 2, "type": "TX_COMMIT", "tx": "tx_detach_mid"},
+    {"time": 3, "type": "ATTACH_BEGIN", "tx": "tx_attach_repl", "partition": "p_repl", "parent": "t_orders"},
+    {
+      "time": 4,
+      "type": "CONSTRAINT_FAILED",
+      "constraint": "c_repl_bound",
+      "reason": "partition bound check failed: key 999 outside [50,100); 约束冲突"
+    },
+    {"time": 5, "type": "TX_ABORT", "tx": "tx_attach_repl", "reason": "constraint validation failed, rollback attach"},
+    {"time": 6, "type": "QUERY_RUN", "tx": "tx_check"}
+  ]
+}
